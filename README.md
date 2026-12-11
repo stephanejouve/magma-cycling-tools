@@ -35,9 +35,20 @@ Variables d'env : `TRAINING_DATA_REPO` ou `TRAINING_LOGS_PATH`
 (chemin absolu vers le checkout du repo de données).
 
 Alerting Talk best-effort (room `infra-alerts`) sur échec
-fetch/rebase/push. Guardé par `ImportError` : si `outillages.nextcloud_talk`
-n'est pas installé (cas container minimal), l'échec reste loggué mais
-l'alerte est silencieusement skippée.
+fetch/rebase/push. Il exige l'extra `[infra]` (dépendance `outillages`, dépôt
+privé, accès SSH). Sans lui, l'échec reste loggué et un **WARNING** signale
+que l'alerte ne partira pas (plus de canal muet en silence). En production
+(container magma-cycling), installer `magma-cycling-tools[infra]`.
+
+## Installation
+
+```bash
+# Pack météo seul (bêta-testeurs, exe Windows, installation Poetry de magma-cycling) :
+pip install "magma-cycling-tools @ git+https://github.com/stephanejouve/magma-cycling-tools.git"
+
+# Production (alerte Talk de data-repo-sync, accès SSH au dépôt outillages requis) :
+pip install "magma-cycling-tools[infra] @ git+https://github.com/stephanejouve/magma-cycling-tools.git"
+```
 
 ## Dev
 

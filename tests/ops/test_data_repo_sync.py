@@ -1,6 +1,10 @@
 """Tests for data_repo_sync pull-rebase-push flow."""
 
+import logging
+import sys
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from magma_cycling_tools.ops import data_repo_sync
 
@@ -127,15 +131,31 @@ class TestSyncDataRepo:
         with patch("builtins.__import__", side_effect=block_talk_import):
             data_repo_sync._alert_talk("fetch", "boom", "/repo")
 
-    def test_alert_talk_calls_send_message_when_outillages_installed(self):
-        """Happy path : avec outillages installé, _alert_talk fire effectivement
-        un send_message vers la room infra-alerts. Test ajouté en complément
-        du test ImportError pour fermer le gap qui a laissé passer le bug
-        13 jours en prod (msg admin id=2203 sur 1:1 admin-leader, ADR v5
-        prérequis Étape 1)."""
-        with patch("outillages.nextcloud_talk.send_message") as mock_send:
-            data_repo_sync._alert_talk("rebase", "CONFLICT in foo.txt", "/data/training-logs")
+    def test_alert_talk_unavailable_is_logged_at_warning(self, caplog):
+        """A muted Talk channel must be VISIBLE (WARNING), not swallowed at info.
 
+        Regression guard for the 13 days of muted ``infra-alerts`` : the
+        unavailable branch logged at ``info``. It must log at ``WARNING`` and
+        name the room, while staying non-blocking.
+        """
+        import builtins
+
+        real_import = builtins.__import__
+
+        def block_talk_import(name, *args, **kwargs):
+            if name == "outillages.nextcloud_talk":
+                raise ImportError("simulated: nextcloud_talk not installed")
+            return real_import(name, *args, **kwargs)
+
+        with patch("builtins.__import__", side_effect=block_talk_import):
+            with caplog.at_level(logging.INFO, logger=data_repo_sync.logger.name):
+                data_repo_sync._alert_talk("fetch", "boom", "/repo")
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert warnings, "a muted Talk channel must log at WARNING, not be swallowed"
+        assert data_repo_sync.ALERT_ROOM in caplog.text
+
+    @staticmethod
+    def _assert_alert_sent(mock_send: MagicMock) -> None:
         mock_send.assert_called_once()
         args, kwargs = mock_send.call_args
         message = args[0]
@@ -144,6 +164,30 @@ class TestSyncDataRepo:
         assert "CONFLICT in foo.txt" in message
         assert "/data/training-logs" in message
         assert room == data_repo_sync.ALERT_ROOM == "infra-alerts"
+
+    def test_alert_talk_calls_send_message_when_outillages_installed(self):
+        """Happy path : avec outillages installé, _alert_talk fire effectivement
+        un send_message vers la room infra-alerts. Test ajouté en complément
+        du test ImportError pour fermer le gap qui a laissé passer le bug
+        13 jours en prod (msg admin id=2203 sur 1:1 admin-leader, ADR v5
+        prérequis Étape 1). Sauté sans l'extra [infra] : la variante à module
+        factice ci-dessous couvre alors le même chemin."""
+        pytest.importorskip("outillages.nextcloud_talk")
+        with patch("outillages.nextcloud_talk.send_message") as mock_send:
+            data_repo_sync._alert_talk("rebase", "CONFLICT in foo.txt", "/data/training-logs")
+        self._assert_alert_sent(mock_send)
+
+    def test_alert_talk_calls_send_message_with_stub_talk_module(self, monkeypatch):
+        """Même chemin nominal sans dépendre du paquet privé (CI sans [infra])."""
+        import types
+
+        mock_send = MagicMock()
+        stub = types.ModuleType("outillages.nextcloud_talk")
+        stub.send_message = mock_send
+        monkeypatch.setitem(sys.modules, "outillages", types.ModuleType("outillages"))
+        monkeypatch.setitem(sys.modules, "outillages.nextcloud_talk", stub)
+        data_repo_sync._alert_talk("rebase", "CONFLICT in foo.txt", "/data/training-logs")
+        self._assert_alert_sent(mock_send)
 
     @patch("magma_cycling_tools.ops.data_repo_sync.ensure_safe_directory")
     @patch("magma_cycling_tools.ops.data_repo_sync.run_git")

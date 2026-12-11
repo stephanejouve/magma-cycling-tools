@@ -28,11 +28,20 @@ def _alert_talk(stage: str, detail: str, repo_path: str) -> None:
     Runtime environments without the Talk stack (minimal containers) will
     fall through the ImportError branch — the failure is still logged at
     ERROR level by the caller, the alert is just a bonus channel.
+
+    That bonus channel being *silently* off was itself an incident (13 days of
+    muted ``infra-alerts``) : the unavailable branch now logs at ``WARNING``,
+    naming the room, without making the alert blocking.
     """
     try:
         from outillages.nextcloud_talk import send_message
     except ImportError:
-        logger.info("Talk alerting unavailable (nextcloud_talk module not installed)")
+        logger.warning(
+            "Talk alerting unavailable (nextcloud_talk not importable) : "
+            "data-repo-sync failures will NOT reach the %s room ; install "
+            "magma-cycling-tools[infra] in this environment.",
+            ALERT_ROOM,
+        )
         return
 
     host = socket.gethostname()
